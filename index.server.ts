@@ -41,7 +41,7 @@ const completeObjective = defineAgentTool({
     if (evidence.length < (state.criteria ?? []).length) {
       return { text: `Give evidence for each of the ${(state.criteria ?? []).length} criteria.`, isError: true };
     }
-    await ref.setMetadata(completePatch(state, new Date().toISOString()));
+    await ref.setMetadata(completePatch(state, evidence, new Date().toISOString()));
     return { text: `Completed: ${state.objective}` };
   },
 });
@@ -132,6 +132,8 @@ export default function contribute(server: PluginServerContext) {
     if (decision.kind !== "quiet") {
       await ref.send(decision.message);
     }
+    // Not awaited: the supervisor's check can take a minute.
+    void supervisor.judge(paseo, agent.id);
   });
 
   return () => clearInterval(timer);

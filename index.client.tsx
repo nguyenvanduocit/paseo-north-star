@@ -1,7 +1,9 @@
 import type { PluginAgentCommandContext, PluginClientContext, PluginWorkspaceCommandContext } from "@getpaseo/plugin/client";
 import { ComposerObjective, WorkspaceBadge } from "./client/badges";
+import { addHeaderButtonToEveryWorkspace } from "./client/header-buttons";
 import { askAgent, parseObjectiveArgs, saveObjective } from "./client/objective";
 import { NorthStarPanel } from "./client/panel";
+import { NewWorkspaceComposerBridge, ProjectObjectivesField } from "./client/project-objectives";
 import { objectivePatch, readState } from "./shared/state";
 
 const PANEL_ID = "north-star";
@@ -21,6 +23,18 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addWorkspaceRowBadgeItem({ id: "drift", title: "North star", icon: "Target", Component: WorkspaceBadge }),
     client.addComposerItem({ id: "objective", Component: ComposerObjective }),
+    client.addComposerItem({ id: "new-workspace-bridge", Component: NewWorkspaceComposerBridge }),
+    client.addNewWorkspaceItem({ id: "project-objectives", Component: ProjectObjectivesField }),
+    addHeaderButtonToEveryWorkspace(client, "open-panel", (workspaceId) => ({
+      title: "North star: this workspace's objectives",
+      icon: "Target",
+      behavior: {
+        kind: "action",
+        onPress() {
+          client.workspaceLayout(workspaceId).open({ panelId: PANEL_ID }, { placement: { type: "beside" } });
+        },
+      },
+    })),
     client.addCommandCenterItem({
       id: "open-panel",
       title: "Open North star",

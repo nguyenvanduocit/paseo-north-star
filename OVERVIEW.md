@@ -14,18 +14,25 @@ Keeps coding agents on the user's objective when they get absorbed in orchestrat
 
 - Every 2 minutes the plugin checks each workspace's agents without an LLM: waiting on a permission, failed, drifting, running with no new timeline entry for 10 minutes (30 for a single long tool call), or a turn longer than an hour.
 - When one of those appears (and was not escalated in the last 30 minutes), it starts a hidden supervisor agent (Claude Sonnet 5.5) for that workspace. The supervisor reads each agent's objective and recent timeline, records progress and state, and may nudge (queued message), interrupt, or restart (at most once an hour per agent) an agent. It never answers permission requests.
-- The supervisor's report is stored in the workspace metadata and shown in the North star panel. The supervisor agent is archived when it finishes.
+- The supervisor's report is stored in the workspace metadata and shown in the North star panel. Each workspace keeps one supervisor agent, which you can open from the panel; it is created again if you archive it or it fails.
+- **Criteria check:** after each turn of an agent that has an objective with unmet criteria, the supervisor reads the agent's recent timeline and ticks the criteria it shows concrete proof for (command output, a passing check, a file written, the user confirming), with one line of evidence each. Met criteria show their evidence in the panel.
 
 ## In the app
 
 - **North star panel** (the "+" tab menu, the Explorer, or Command Center "Open North star"): every agent in the workspace with its live state, objective, criteria and the supervisor's progress and note. With no objective, "Ask agent to set objective" has the agent draft one from its conversation. "Check now" runs the supervisor at once.
+- **Header button:** a target button in every workspace header opens the North star panel.
+- **New workspace:** when the project has agents with unfinished objectives or open decisions, a picker lists them. Picking one creates a workspace with the screen's settings and starts an agent on that work.
 - **`/objective`** opens the panel and, when the agent has no objective, asks it to set one. `/objective objective | criterion | criterion` sets it directly.
 - **Composer:** an icon shows the agent's objective in its tooltip; pressing it fills in `/objective`.
 - **Sidebar:** a badge for failed, waiting-on-you or drifting agents, or a target when agents have objectives.
 
 ## Setup
 
-No settings or accounts. The supervisor uses the Claude provider configured in Paseo and spends tokens only when a signal fires or "Check now" is pressed. Background helper agents are not supervised.
+No settings or accounts. The supervisor uses the Claude provider configured in Paseo. It spends tokens when a signal fires, when "Check now" is pressed, and after each turn of an agent with unmet criteria. Background helper agents are not supervised.
+
+## Data
+
+The supervisor is a regular agent on your configured Claude provider. Its prompts contain each agent's objective, criteria and recent timeline, including tool names, shell commands with clipped output, file paths and edit snippets. Everything else stays in Paseo agent and workspace metadata.
 
 ## Limits
 

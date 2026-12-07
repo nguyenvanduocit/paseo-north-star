@@ -2,9 +2,9 @@ import { type PluginWorkspacePanelProps, useAgent, useAgents, usePaseo, useRpc, 
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { type AgentAssessment, readCheckingSince, readFleetReport } from "../shared/fleet";
+import { type AgentAssessment, readCheckingSince, readFleetReport, ROLE_KEY, SUPERVISED_WORKSPACE_KEY, SUPERVISOR_ROLE } from "../shared/fleet";
 import { checkFleetRpc } from "../shared/rpc";
-import { CLEAR_OBJECTIVE_PATCH, type AskKind, type NorthStarState, objectivePatch, type PastObjective, readState } from "../shared/state";
+import { CLEAR_OBJECTIVE_PATCH, type AskKind, evidenceOf, type NorthStarState, objectivePatch, type PastObjective, readState } from "../shared/state";
 import { answerDecision, answerPrompt, type Decision, openDecisions, readDecisions } from "../shared/decisions";
 import { askAgent, remindAgent, saveObjective } from "./objective";
 
@@ -14,7 +14,7 @@ type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 type AgentRef = import("@getpaseo/plugin/client").AgentRef;
 
 /** One tab per workspace: every agent's objective, one status and the supervisor's assessment. */
-export function NorthStarPanel({ workspaceId, theme, layout }: PluginWorkspacePanelProps) {
+export function NorthStarPanel({ workspaceId, theme, layout, navigation }: PluginWorkspacePanelProps) {
   const c = theme.colors;
   const toast = useToast();
   const checkFleet = useRpc(checkFleetRpc);
@@ -27,6 +27,12 @@ export function NorthStarPanel({ workspaceId, theme, layout }: PluginWorkspacePa
   const report = useWorkspace(workspaceId, (w) => readFleetReport(w.metadata));
   const checkingSince = useWorkspace(workspaceId, (w) => readCheckingSince(w.metadata, Date.now()));
   const supervising = checking || checkingSince !== null;
+  const supervisorId = useAgents({
+    where: (a) => a.metadata[ROLE_KEY] === SUPERVISOR_ROLE && a.metadata[SUPERVISED_WORKSPACE_KEY] === workspaceId && a.status !== "closed",
+    orderBy: ["createdAt", "desc"],
+    groupBy: undefined,
+  })[0]?.id;
+  const openAgent = navigation === undefined ? null : (agentId: string) => navigation.openAgent({ agentId });
 
   async function check() {
     setChecking(true);
@@ -48,7 +54,12 @@ export function NorthStarPanel({ workspaceId, theme, layout }: PluginWorkspacePa
       <View style={{ width: "100%", maxWidth: 720, gap: 14 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>North star</Text>
-          <SecondaryButton icon="RefreshCw" label={supervising ? "Checking…" : "Check now"} disabled={supervising} onPress={() => void check()} c={c} />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {openAgent !== null && supervisorId !== undefined ? (
+              <SecondaryButton icon="Eye" label="Open supervisor" onPress={() => openAgent(supervisorId)} c={c} />
+            ) : null}
+            <SecondaryButton icon="RefreshCw" label={supervising ? "Checking…" : "Check now"} disabled={supervising} onPress={() => void check()} c={c} />
+          </View>
         </View>
         {supervising ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 10, borderWidth: 1, borderColor: c.accent, paddingHorizontal: 14, paddingVertical: 10 }}>
@@ -74,6 +85,7 @@ export function NorthStarPanel({ workspaceId, theme, layout }: PluginWorkspacePa
               agentRef={ref}
               assessment={report?.agents.find((a) => a.agentId === ref.id) ?? null}
               checkedAt={report?.checkedAt ?? null}
+              openAgent={openAgent}
               c={c}
             />
           ))
@@ -83,7 +95,19 @@ export function NorthStarPanel({ workspaceId, theme, layout }: PluginWorkspacePa
   );
 }
 
-function AgentCard({ agentRef, assessment, checkedAt, c }: { agentRef: AgentRef; assessment: AgentAssessment | null; checkedAt: string | null; c: Colors }) {
+function AgentCard({
+  agentRef,
+  assessment,
+  checkedAt,
+  openAgent,
+  c,
+}: {
+  agentRef: AgentRef;
+  assessment: AgentAssessment | null;
+  checkedAt: string | null;
+  openAgent: ((agentId: string) => void) | null;
+  c: Colors;
+}) {
   const paseo = usePaseo();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
@@ -153,12 +177,7 @@ function AgentCard({ agentRef, assessment, checkedAt, c }: { agentRef: AgentRef;
         <View style={{ gap: 8 }}>
           <Text style={{ color: c.foreground, fontSize: 16, lineHeight: 23, fontWeight: "600" }}>{state.objective}</Text>
           {(state.criteria ?? []).map((criterion, index) => (
-            <View key={index} style={{ flexDirection: "row", gap: 9, alignItems: "flex-start" }}>
-              <View style={{ paddingTop: 3 }}>
-                <Icon name={status.key === "done" ? "CircleCheck" : "Circle"} size={13} color={status.key === "done" ? c.statusSuccess : c.foregroundMuted} />
-              </View>
-              <Text style={{ color: c.foreground, opacity: 0.85, fontSize: 13, lineHeight: 19, flex: 1 }}>{criterion}</Text>
-            </View>
+            <Criterion key={index} text={criterion} evidence={evidenceOf(state, index)} c={c} />
           ))}
         </View>
       ) : (
@@ -195,10 +214,11 @@ function AgentCard({ agentRef, assessment, checkedAt, c }: { agentRef: AgentRef;
               <LinkButton label="Write it myself" onPress={() => setEditing(true)} c={c} />
             </>
           )}
+          {openAgent !== null ? <LinkButton icon="MessageSquare" label="Open agent" onPress={() => openAgent(agentRef.id)} c={c} /> : null}
         </View>
       ) : null}
 
-      {!editing && state.history.length > 0 ? <History history={state.history} c={c} /> : null}
+      {!editing && hasObjective && state.history.length > 0 ?<History history={state.history} c={c} /> : null}
     </View>
   );
 }
@@ -292,6 +312,22 @@ function DecisionCard({ agentId, decision, decisions, c }: { agentId: string; de
   );
 }
 
+/** A done-criterion: green with its evidence once met, an empty circle while open. */
+function Criterion({ text, evidence, c }: { text: string; evidence: string | null; c: Colors }) {
+  const met = evidence !== null;
+  return (
+    <View style={{ flexDirection: "row", gap: 9, alignItems: "flex-start" }}>
+      <View style={{ paddingTop: 3 }}>
+        <Icon name={met ? "CircleCheck" : "Circle"} size={13} color={met ? c.statusSuccess : c.foregroundMuted} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: c.foreground, opacity: 0.85, fontSize: 13, lineHeight: 19 }}>{text}</Text>
+        {met ? <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{evidence}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
 function History({ history, c }: { history: readonly PastObjective[]; c: Colors }) {
   const [open, setOpen] = useState(false);
   return (
@@ -311,6 +347,9 @@ function History({ history, c }: { history: readonly PastObjective[]; c: Colors 
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={{ color: c.foreground, opacity: 0.8, fontSize: 13, lineHeight: 18 }}>{past.objective}</Text>
                 <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>completed {ago(past.completedAt)}</Text>
+                {past.criteria.map((criterion, i) => (
+                  <Criterion key={i} text={criterion} evidence={past.evidence[i] ?? null} c={c} />
+                ))}
               </View>
             </View>
           ))

@@ -101,7 +101,8 @@ export default function contribute(server: PluginServerContext) {
     supervisor.attach(paseo);
     const workspaceId = request.metadata[SUPERVISED_WORKSPACE_KEY];
     if (request.metadata[ROLE_KEY] === SUPERVISOR_ROLE && typeof workspaceId === "string") {
-      return { ...request, tools: [...request.tools, ...supervisor.tools(workspaceId)] };
+      // Replace, not extend: the supervisor gets its own tools only, so no other tool reaches the session.
+      return { ...request, tools: supervisor.tools(workspaceId) };
     }
     if (request.background) return undefined;
     return {

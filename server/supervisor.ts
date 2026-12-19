@@ -20,6 +20,19 @@ import { type AgentFacts, needsSupervisor, type Signal, signalsOf } from "./sign
 
 export const SWEEP_MS = 2 * 60_000;
 const SUPERVISOR_MODEL = "claude/claude-sonnet-5-5";
+/**
+ * Claude's normal mode: every tool call that is not pre-approved raises a permission prompt for the
+ * user. The supervisor reads other agents' timelines, so it must never run with prompts bypassed.
+ */
+const SUPERVISOR_MODE = "default";
+/** Plugin tools reach an agent through Paseo's MCP server of this name. */
+const PASEO_MCP_SERVER = "paseo";
+/**
+ * Marks supervisors created with this access. A supervisor without it (an older one, created with
+ * prompts bypassed) is never reused; a new one is created in its place.
+ */
+const SUPERVISOR_ACCESS_KEY = "northstar.supervisorAccess";
+const SUPERVISOR_ACCESS = "ask-v1";
 /** The same agent with the same signals is not escalated again for this long. */
 const SIGNAL_COOLDOWN_MS = 30 * 60_000;
 /** At most one restart per agent in this window. */
@@ -132,8 +145,13 @@ export class Supervisor {
           cwd,
           background: true,
           title: "North star supervisor",
-          config: { provider: SUPERVISOR_MODEL, modeId: "bypassPermissions" },
-          metadata: { [ROLE_KEY]: SUPERVISOR_ROLE, [SUPERVISED_WORKSPACE_KEY]: workspaceId },
+          config: {
+            provider: SUPERVISOR_MODEL,
+            modeId: SUPERVISOR_MODE,
+            // Only the supervisor's own north_star_* tools run without asking; anything else prompts the user.
+            toolPolicy: { preapproved: this.tools(workspaceId).map(({ name }) => ({ kind: "mcp" as const, server: PASEO_MCP_SERVER, tool: name })) },
+          },
+          metadata: { [ROLE_KEY]: SUPERVISOR_ROLE, [SUPERVISED_WORKSPACE_KEY]: workspaceId, [SUPERVISOR_ACCESS_KEY]: SUPERVISOR_ACCESS },
           prompt,
         });
         await created.waitForFinish(timeoutMs);
@@ -146,7 +164,7 @@ export class Supervisor {
     }
   }
 
-  /** Tools given only to supervisor agents. */
+  /** The only tools a supervisor agent has; each refuses agents outside its workspace. */
   tools(workspaceId: string) {
     return [
       tickCriteriaTool(workspaceId),
@@ -202,13 +220,14 @@ export class Supervisor {
   }
 }
 
-/** The workspace's live supervisor agent, or null when there is none (never created, archived or failed). */
+/** The workspace's live supervisor agent with today's access, or null when there is none (never created, archived, failed or older). */
 async function findSupervisor(paseo: PaseoApi, workspaceId: string): Promise<string | null> {
   const { entries } = await paseo.agents.list({ includeBackground: true });
   const found = entries.find(
     ({ agent }) =>
       readRole(agent) === SUPERVISOR_ROLE &&
       agent.metadata?.[SUPERVISED_WORKSPACE_KEY] === workspaceId &&
+      agent.metadata?.[SUPERVISOR_ACCESS_KEY] === SUPERVISOR_ACCESS &&
       !agent.archivedAt &&
       agent.status !== "error" &&
       agent.status !== "closed",
